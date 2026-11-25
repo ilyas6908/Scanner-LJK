@@ -1,0 +1,205 @@
+import React, { useMemo } from 'react';
+import { Award, Check, Trophy } from 'lucide-react';
+import type { GradedSubmission } from '../types/ljk';
+import { computeStudentRankings, getTopScorerIds } from '../utils/scoring';
+import { HelpTooltip } from './HelpTooltip';
+
+interface StudentRankingPanelProps {
+  gradedSubmissions: GradedSubmission[];
+  markedTopScorerIds: string[];
+  onToggleMarkTopScorers: (topScorerIds: string[]) => void;
+  katrolEnabled: boolean;
+}
+
+export const StudentRankingPanel: React.FC<StudentRankingPanelProps> = ({
+  gradedSubmissions,
+  markedTopScorerIds,
+  onToggleMarkTopScorers,
+  katrolEnabled,
+}) => {
+  const rankedEntries = useMemo(
+    () => computeStudentRankings(gradedSubmissions),
+    [gradedSubmissions]
+  );
+
+  const currentTopIds = useMemo(() => getTopScorerIds(rankedEntries), [rankedEntries]);
+  const markedSet = useMemo(() => new Set(markedTopScorerIds), [markedTopScorerIds]);
+
+  const allTopMarked =
+    currentTopIds.length > 0 && currentTopIds.every((id) => markedSet.has(id));
+
+  const markedTopNames = useMemo(
+    () =>
+      rankedEntries
+        .filter((entry) => markedSet.has(entry.submission.id))
+        .map((entry) => `${entry.submission.studentName} (${entry.submission.finalScore})`),
+    [rankedEntries, markedSet]
+  );
+
+  const highestScore = rankedEntries.length > 0 ? rankedEntries[0].submission.finalScore : null;
+
+  return (
+    <section
+      aria-label="Peringkat Siswa"
+      className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+    >
+      <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <Trophy className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
+          <div>
+            <div className="flex items-center gap-1.5">
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Peringkat Siswa
+              </h2>
+              <HelpTooltip
+                title="Cara Kerja Peringkat Siswa"
+                content="Daftar diurutkan otomatis dari Nilai Akhir tertinggi ke terendah. Jika terdapat nilai sama, peringkat dihitung seri dan ditentukan oleh nilai asli serta jumlah jawaban benar."
+              />
+            </div>
+            <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
+              {rankedEntries.length > 0 ? (
+                <>
+                  {rankedEntries.length} siswa diurutkan dari nilai {katrolEnabled ? 'akhir (katrol)' : 'tertinggi'} ke terendah · Skor tertinggi:{' '}
+                  <span className="font-mono font-bold text-slate-900">{highestScore}</span>
+                </>
+              ) : (
+                'Belum ada data siswa yang dapat diperingkatkan pada filter ini.'
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 no-print shrink-0">
+          <button
+            type="button"
+            disabled={currentTopIds.length === 0}
+            aria-pressed={allTopMarked}
+            onClick={() => onToggleMarkTopScorers(currentTopIds)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-45 ${
+              allTopMarked
+                ? 'bg-amber-700 text-white hover:bg-amber-800'
+                : 'bg-slate-900 text-white hover:bg-slate-800'
+            }`}
+          >
+            {allTopMarked ? (
+              <>
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Hapus Tanda Skor Tertinggi</span>
+              </>
+            ) : (
+              <>
+                <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tandai Peraih Skor Tertinggi</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {markedTopNames.length > 0 && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-amber-200 bg-amber-50/80 px-5 py-2.5 text-xs font-medium text-amber-950"
+        >
+          <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+          <span>
+            Peraih skor tertinggi ditandai: <strong className="font-semibold">{markedTopNames.join(', ')}</strong>
+          </span>
+        </div>
+      )}
+
+      {rankedEntries.length === 0 ? (
+        <div className="px-5 py-8 text-center text-xs text-slate-500">
+          Tidak ada data peringkat siswa yang sesuai dengan filter saat ini.
+        </div>
+      ) : (
+        <div className="max-h-[380px] overflow-y-auto overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+              <tr>
+                <th className="py-2.5 px-4 w-24">Peringkat</th>
+                <th className="py-2.5 px-3 text-center w-16">Absen</th>
+                <th className="py-2.5 px-3">NIS</th>
+                <th className="py-2.5 px-3">Nama Siswa</th>
+                <th className="py-2.5 px-3">Kelas</th>
+                <th className="py-2.5 px-3 text-right">Benar</th>
+                <th className="py-2.5 px-3 text-right">Nilai Asli</th>
+                <th className="py-2.5 px-3 text-right">Nilai Akhir</th>
+                <th className="py-2.5 px-3 text-center">Predikat</th>
+                <th className="py-2.5 px-4 text-right">Penanda</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rankedEntries.map(({ rank, submission, isHighestScore }) => {
+                const isMarked = markedSet.has(submission.id);
+                return (
+                  <tr
+                    key={submission.id}
+                    data-marked-top={isMarked ? 'true' : 'false'}
+                    className={
+                      isMarked
+                        ? 'bg-amber-50/75 hover:bg-amber-50'
+                        : 'hover:bg-slate-50/80'
+                    }
+                  >
+                    <td className="py-2.5 px-4 font-mono text-xs font-bold tabular-nums text-slate-800 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`inline-flex h-6 min-w-7 items-center justify-center rounded-md px-1.5 font-mono text-xs font-bold ${
+                            rank === 1
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : rank <= 3
+                              ? 'bg-slate-100 text-slate-800 border border-slate-200'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          #{rank}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-mono text-xs font-semibold tabular-nums text-slate-700 whitespace-nowrap">
+                      {submission.attendanceNumber || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
+                      {submission.studentId}
+                    </td>
+                    <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
+                      {submission.studentName}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">
+                      {submission.className}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-slate-700">
+                      {submission.correctCount}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-slate-600">
+                      {submission.rawScore}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-sm font-bold tabular-nums text-slate-900">
+                      {submission.finalScore}
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-mono text-xs font-bold text-slate-700">
+                      {submission.predicate}
+                    </td>
+                    <td className="py-2.5 px-4 text-right text-xs whitespace-nowrap">
+                      {isMarked ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                          <Trophy className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                          <span>Peraih Skor Tertinggi</span>
+                        </span>
+                      ) : isHighestScore ? (
+                        <span className="text-slate-500">Skor tertinggi</span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+};

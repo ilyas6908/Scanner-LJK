@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  body.printing-ljk-active .app-workspace-shell {
+    display: none !important;
+  }
+
+  body.printing-ljk-active .ljk-print-root {
+    display: block !important;
+  }
+
+  .ljk-print-page {
+    page-break-after: always;
+    break-after: page;
+    width: 100%;
+  }
+
+  .ljk-print-page svg {
+    width: 100% !important;
+    height: auto !important;
+    display: block;
+  }
+
+  .ljk-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
+
+.ljk-print-root {
+  display: none;
+}

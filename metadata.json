@@ -2,5 +2,5 @@
   "name": "KoreksiLJK — Scanner LJK Kamera & Analisis Butir Soal",
   "description": "Aplikasi web koreksi lembar jawaban siswa melalui scan kamera dengan template kustom, katrol nilai, analisis butir soal dan grafik, ekspor DOCX/PDF/Excel, serta backup JSON.",
   "requestFramePermissions": ["camera"],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

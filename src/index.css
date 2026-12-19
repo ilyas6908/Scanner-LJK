@@ -7,10 +7,13 @@
 }
 
 @layer base {
+  html,
   body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -53,6 +56,14 @@
     display: block !important;
   }
 
+  body.printing-remedial-active .app-workspace-shell {
+    display: none !important;
+  }
+
+  body.printing-remedial-active .remedial-print-root {
+    display: block !important;
+  }
+
   .ljk-print-page {
     page-break-after: always;
     break-after: page;
@@ -71,6 +82,7 @@
   }
 }
 
-.ljk-print-root {
+.ljk-print-root,
+.remedial-print-root {
   display: none;
 }

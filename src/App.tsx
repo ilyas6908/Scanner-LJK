@@ -1,13 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   BarChart3,
   Camera,
+  Cloud,
+  CloudOff,
+  CloudUpload,
   Database,
   Download,
   FileSpreadsheet,
   HelpCircle,
   LayoutTemplate,
   Menu,
+  RefreshCw,
+  ScanSearch,
   Upload,
   X,
 } from 'lucide-react';
@@ -15,12 +21,31 @@ import type {
   ActiveTab,
   KatrolConfig,
   LjkTemplate,
+  RosterStudent,
+  SchoolIdentity,
   StudentSubmission,
 } from './types/ljk';
 import {
+  signInWithGoogle,
+  signOutFirebase,
+  subscribeAuthState,
+} from './firebase';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  downloadWorkspaceFromCloud,
+  loadRemedialSchedulesFromDevice,
+  loadSyncMeta,
+  saveRemedialSchedulesToDevice,
+  saveSyncMeta,
+  uploadWorkspaceToCloud,
+  type SyncMetaState,
+} from './utils/cloudSync';
+import {
+  DEFAULT_SCHOOL_IDENTITY,
   INITIAL_KATROL_BY_TEMPLATE,
   INITIAL_TEMPLATES,
-  buildSeedSubmissions,
+  createAsasPhotoTemplatePreset,
+  purgeLegacyDummyWorkspaceData,
 } from './data/seedData';
 import {
   createDefaultKatrolConfig,
@@ -39,6 +64,10 @@ import { RecapKatrolView } from './components/RecapKatrolView';
 import { AnalysisChartsView } from './components/AnalysisChartsView';
 import { BackupRoadmapView } from './components/BackupRoadmapView';
 import { HelpModal } from './components/HelpModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PhotoTemplateWizardModal } from './components/PhotoTemplateWizardModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { SchoolIdentityCard } from './components/SchoolIdentityCard';
 
 const STORAGE_KEY = 'koreksiljk_workspace_v1';
 
@@ -48,6 +77,9 @@ interface PersistedWorkspace {
   katrolByTemplate: Record<string, KatrolConfig>;
   activeTemplateId: string;
   markedTopScorersByTemplate?: Record<string, string[]>;
+  schoolIdentity?: SchoolIdentity;
+  rosterStudents?: RosterStudent[];
+  dummyPurgedV1?: boolean;
 }
 
 function loadInitialWorkspace(): PersistedWorkspace {
@@ -60,50 +92,86 @@ function loadInitialWorkspace(): PersistedWorkspace {
         parsed.templates.length > 0 &&
         Array.isArray(parsed.submissions)
       ) {
-        const seedAbsenById = new Map(
-          buildSeedSubmissions().map((seed) => [seed.id, seed.attendanceNumber])
-        );
-        const migratedSubmissions = parsed.submissions.map((sub) =>
-          sub.attendanceNumber === undefined && seedAbsenById.has(sub.id)
-            ? { ...sub, attendanceNumber: seedAbsenById.get(sub.id) }
-            : sub
-        );
+        const asasPreset = createAsasPhotoTemplatePreset();
+        const migratedTemplates = parsed.templates.map((tpl) => {
+          if (tpl.layoutPreset !== 'mojokerto_asas') return tpl;
+          return {
+            ...tpl,
+            questions: tpl.questions.map((q, qIdx) => {
+              if ((qIdx >= 30 || q.optionType === '1234') && q.allowMultipleAnswers === undefined) {
+                const presetQ = asasPreset.questions[qIdx];
+                return {
+                  ...q,
+                  allowMultipleAnswers: true,
+                  correctOptions:
+                    q.correctOptions && q.correctOptions.length > 0
+                      ? q.correctOptions
+                      : presetQ?.correctOptions ?? [q.correctOption],
+                  correctOption:
+                    q.correctOptions && q.correctOptions.length > 0
+                      ? q.correctOptions[0]
+                      : presetQ?.correctOption ?? q.correctOption,
+                };
+              }
+              return q;
+            }),
+          };
+        });
+
+        const rawRoster = Array.isArray(parsed.rosterStudents) ? parsed.rosterStudents : [];
+        const rawSubmissions = parsed.submissions;
+        const purged = parsed.dummyPurgedV1
+          ? { rosterStudents: rawRoster, submissions: rawSubmissions }
+          : purgeLegacyDummyWorkspaceData({
+              rosterStudents: rawRoster,
+              submissions: rawSubmissions,
+            });
+
         return {
-          templates: parsed.templates,
-          submissions: migratedSubmissions,
+          templates: migratedTemplates,
+          submissions: purged.submissions,
           katrolByTemplate: parsed.katrolByTemplate ?? {},
           activeTemplateId:
             parsed.activeTemplateId &&
-            parsed.templates.some((t) => t.id === parsed.activeTemplateId)
+            migratedTemplates.some((t) => t.id === parsed.activeTemplateId)
               ? parsed.activeTemplateId
-              : parsed.templates[0].id,
+              : migratedTemplates[0].id,
           markedTopScorersByTemplate: parsed.markedTopScorersByTemplate ?? {},
+          schoolIdentity: parsed.schoolIdentity
+            ? { ...DEFAULT_SCHOOL_IDENTITY, ...parsed.schoolIdentity }
+            : DEFAULT_SCHOOL_IDENTITY,
+          rosterStudents: purged.rosterStudents,
+          dummyPurgedV1: true,
         };
       }
     }
   } catch {
-    // Fallback to seed data
+    // Fallback to clean empty workspace with starter templates
   }
 
   return {
     templates: INITIAL_TEMPLATES,
-    submissions: buildSeedSubmissions(),
+    submissions: [],
     katrolByTemplate: INITIAL_KATROL_BY_TEMPLATE,
     activeTemplateId: INITIAL_TEMPLATES[0].id,
     markedTopScorersByTemplate: {},
+    schoolIdentity: DEFAULT_SCHOOL_IDENTITY,
+    rosterStudents: [],
+    dummyPurgedV1: true,
   };
 }
 
 const NAV_ITEMS: Array<{
   id: ActiveTab;
   label: string;
+  shortLabel: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'scan', label: 'Scan Kamera', icon: Camera },
-  { id: 'template', label: 'Template LJK', icon: LayoutTemplate },
-  { id: 'rekap', label: 'Rekap & Katrol', icon: FileSpreadsheet },
-  { id: 'analisis', label: 'Analisis & Grafik', icon: BarChart3 },
-  { id: 'cadangkan', label: 'Backup & Saran', icon: Database },
+  { id: 'scan', label: 'Scan Kamera', shortLabel: 'Scan', icon: Camera },
+  { id: 'template', label: 'Template LJK', shortLabel: 'Template', icon: LayoutTemplate },
+  { id: 'rekap', label: 'Rekap & Katrol', shortLabel: 'Rekap', icon: FileSpreadsheet },
+  { id: 'analisis', label: 'Analisis & Grafik', shortLabel: 'Analisis', icon: BarChart3 },
+  { id: 'cadangkan', label: 'Backup & Saran', shortLabel: 'Backup', icon: Database },
 ];
 
 export default function App() {
@@ -117,14 +185,55 @@ export default function App() {
   const [markedTopScorersByTemplate, setMarkedTopScorersByTemplate] = useState<
     Record<string, string[]>
   >(initial.markedTopScorersByTemplate ?? {});
+  const [schoolIdentity, setSchoolIdentity] = useState<SchoolIdentity>(
+    initial.schoolIdentity ?? DEFAULT_SCHOOL_IDENTITY
+  );
+  const [rosterStudents, setRosterStudents] = useState<RosterStudent[]>(
+    initial.rosterStudents ?? []
+  );
   const [activeTemplateId, setActiveTemplateId] = useState<string>(initial.activeTemplateId);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('tab');
+      if (
+        param === 'scan' ||
+        param === 'template' ||
+        param === 'rekap' ||
+        param === 'analisis' ||
+        param === 'cadangkan'
+      ) {
+        return param;
+      }
+    } catch {
+      // Ignore query parsing errors
+    }
+    return 'scan';
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [photoWizardOpen, setPhotoWizardOpen] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const isOnline = useOnlineStatus();
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [cloudBusy, setCloudBusy] = useState<'idle' | 'auth' | 'uploading' | 'downloading'>('idle');
+  const [syncMeta, setSyncMeta] = useState<SyncMetaState>(() => loadSyncMeta());
+  const hasMountedRef = useRef(false);
+  const skipDirtyOnceRef = useRef(false);
+  const autoUploadingRef = useRef(false);
+
+  useEffect(() => {
+    return subscribeAuthState((user) => {
+      setAuthUser(user);
+    });
+  }, []);
+
+  useEffect(() => {
+    saveSyncMeta(syncMeta);
+  }, [syncMeta]);
 
   useEffect(() => {
     try {
@@ -134,12 +243,231 @@ export default function App() {
         katrolByTemplate,
         activeTemplateId,
         markedTopScorersByTemplate,
+        schoolIdentity,
+        rosterStudents,
+        dummyPurgedV1: true,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore quota errors
     }
-  }, [templates, submissions, katrolByTemplate, activeTemplateId, markedTopScorersByTemplate]);
+
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+
+    if (skipDirtyOnceRef.current) {
+      skipDirtyOnceRef.current = false;
+      return;
+    }
+
+    setSyncMeta((prev) => ({
+      ...prev,
+      hasPendingCloudUpload: true,
+      lastLocalSavedAt: new Date().toISOString(),
+    }));
+  }, [templates, submissions, katrolByTemplate, activeTemplateId, markedTopScorersByTemplate, schoolIdentity, rosterStudents]);
+
+  useEffect(() => {
+    const handleRemedialChanged = () => {
+      setSyncMeta((prev) => ({
+        ...prev,
+        hasPendingCloudUpload: true,
+        lastLocalSavedAt: new Date().toISOString(),
+      }));
+    };
+    window.addEventListener('koreksiljk-local-data-changed', handleRemedialChanged);
+    return () => window.removeEventListener('koreksiljk-local-data-changed', handleRemedialChanged);
+  }, []);
+
+  const handleUploadToCloud = useCallback(
+    async (isAuto = false) => {
+      if (!authUser) {
+        if (!isAuto) {
+          setRestoreStatus({
+            type: 'error',
+            message: 'Silakan masuk dengan akun Google terlebih dahulu untuk mengunggah data ke cloud.',
+          });
+        }
+        return;
+      }
+      if (!isOnline) {
+        if (!isAuto) {
+          setRestoreStatus({
+            type: 'error',
+            message: 'Perangkat sedang offline. Data tetap tersimpan di perangkat dan siap diunggah saat online.',
+          });
+        }
+        return;
+      }
+      if (autoUploadingRef.current) return;
+
+      autoUploadingRef.current = true;
+      setCloudBusy('uploading');
+      try {
+        const result = await uploadWorkspaceToCloud(authUser, {
+          templates,
+          submissions,
+          katrolByTemplate,
+          markedTopScorersByTemplate,
+          activeTemplateId,
+          schoolIdentity,
+          rosterStudents,
+          remedialSchedules: loadRemedialSchedulesFromDevice(),
+        });
+        setSyncMeta((prev) => ({
+          ...prev,
+          hasPendingCloudUpload: false,
+          lastCloudSyncedAt: result.syncedAtIso,
+        }));
+        setRestoreStatus({
+          type: 'success',
+          message: isAuto
+            ? `Koneksi online kembali: ${result.submissionsCount} lembar jawaban & ${result.rosterCount} siswa otomatis diunggah ke cloud.`
+            : `Upload ke cloud berhasil (${result.templatesCount} template, ${result.submissionsCount} hasil scan, ${result.rosterCount} siswa).`,
+        });
+      } catch (error) {
+        if (!isAuto) {
+          const msg = error instanceof Error ? error.message : String(error);
+          setRestoreStatus({
+            type: 'error',
+            message: msg.includes('offline') || msg.includes('unavailable')
+              ? 'Gagal terhubung ke cloud karena jaringan terputus. Data tetap aman di perangkat.'
+              : `Gagal mengunggah ke cloud: ${msg}`,
+          });
+        }
+      } finally {
+        autoUploadingRef.current = false;
+        setCloudBusy('idle');
+      }
+    },
+    [
+      authUser,
+      isOnline,
+      templates,
+      submissions,
+      katrolByTemplate,
+      markedTopScorersByTemplate,
+      activeTemplateId,
+      schoolIdentity,
+      rosterStudents,
+    ]
+  );
+
+  useEffect(() => {
+    if (
+      isOnline &&
+      authUser &&
+      syncMeta.autoUploadWhenOnline &&
+      syncMeta.hasPendingCloudUpload &&
+      cloudBusy === 'idle'
+    ) {
+      void handleUploadToCloud(true);
+    }
+  }, [
+    isOnline,
+    authUser,
+    syncMeta.autoUploadWhenOnline,
+    syncMeta.hasPendingCloudUpload,
+    cloudBusy,
+    handleUploadToCloud,
+  ]);
+
+  const handleGoogleSignIn = async () => {
+    if (!isOnline) {
+      setRestoreStatus({
+        type: 'error',
+        message: 'Login Google memerlukan koneksi internet. Anda tetap dapat melakukan koreksi LJK secara offline.',
+      });
+      return;
+    }
+    setCloudBusy('auth');
+    try {
+      const user = await signInWithGoogle();
+      setRestoreStatus({
+        type: 'success',
+        message: `Berhasil masuk sebagai ${user.displayName || user.email || 'Pengguna Google'}.`,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setRestoreStatus({
+        type: 'error',
+        message: `Login Google dibatalkan atau gagal: ${msg}`,
+      });
+    } finally {
+      setCloudBusy('idle');
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    setCloudBusy('auth');
+    try {
+      await signOutFirebase();
+      setRestoreStatus({
+        type: 'success',
+        message: 'Berhasil keluar dari akun Google. Data lokal tetap tersimpan di perangkat.',
+      });
+    } catch {
+      setRestoreStatus({
+        type: 'error',
+        message: 'Gagal keluar dari akun Google.',
+      });
+    } finally {
+      setCloudBusy('idle');
+    }
+  };
+
+  const handleDownloadFromCloud = async () => {
+    if (!authUser) return;
+    if (!isOnline) {
+      setRestoreStatus({
+        type: 'error',
+        message: 'Tidak dapat memuat data dari cloud saat perangkat offline.',
+      });
+      return;
+    }
+    setCloudBusy('downloading');
+    try {
+      const cloudData = await downloadWorkspaceFromCloud(authUser);
+      if (!cloudData) {
+        setRestoreStatus({
+          type: 'error',
+          message: 'Belum ada cadangan cloud tersimpan untuk akun Google ini. Klik "Upload ke Cloud Sekarang" untuk membuat cadangan pertama.',
+        });
+        return;
+      }
+
+      skipDirtyOnceRef.current = true;
+      setTemplates(cloudData.templates);
+      setSubmissions(cloudData.submissions);
+      setKatrolByTemplate(cloudData.katrolByTemplate);
+      setMarkedTopScorersByTemplate(cloudData.markedTopScorersByTemplate);
+      setSchoolIdentity(cloudData.schoolIdentity);
+      setRosterStudents(cloudData.rosterStudents);
+      setActiveTemplateId(cloudData.activeTemplateId);
+      saveRemedialSchedulesToDevice(cloudData.remedialSchedules);
+
+      setSyncMeta((prev) => ({
+        ...prev,
+        hasPendingCloudUpload: false,
+        lastLocalSavedAt: new Date().toISOString(),
+        lastCloudSyncedAt: cloudData.lastSyncedAtIso ?? new Date().toISOString(),
+      }));
+      setRestoreStatus({
+        type: 'success',
+        message: `Berhasil memuat dari cloud: ${cloudData.templates.length} template, ${cloudData.submissions.length} hasil scan, dan ${cloudData.rosterStudents.length} siswa.`,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setRestoreStatus({
+        type: 'error',
+        message: `Gagal memuat data dari cloud: ${msg}`,
+      });
+    } finally {
+      setCloudBusy('idle');
+    }
+  };
 
   const activeTemplate = useMemo(() => {
     return templates.find((t) => t.id === activeTemplateId) ?? templates[0];
@@ -191,6 +519,97 @@ export default function App() {
         [activeTemplate.id]: existing.filter((item) => item !== id),
       };
     });
+  };
+
+  const handleUpdateSubmissionNotes = (id: string, notes: string) => {
+    setSubmissions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, notes } : s))
+    );
+  };
+
+  const handleUpdateSubmissionRemedial = (
+    id: string,
+    remedialScore: number | undefined,
+    notes?: string
+  ) => {
+    setSubmissions((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const next: StudentSubmission = { ...s };
+        if (remedialScore === undefined || Number.isNaN(remedialScore)) {
+          delete next.remedialScore;
+        } else {
+          next.remedialScore = Math.max(0, Math.min(100, Math.round(remedialScore * 100) / 100));
+        }
+        if (notes !== undefined) {
+          next.notes = notes;
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleUpdateSubmissionFollowUp = (
+    id: string,
+    patch: Partial<
+      Pick<
+        StudentSubmission,
+        | 'remedialScore'
+        | 'remedialTopics'
+        | 'remedialMethod'
+        | 'enrichmentActivity'
+        | 'enrichmentProduct'
+        | 'enrichmentNotes'
+      >
+    >
+  ) => {
+    setSubmissions((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const next: StudentSubmission = { ...s };
+        if ('remedialScore' in patch) {
+          if (patch.remedialScore === undefined || Number.isNaN(patch.remedialScore)) {
+            delete next.remedialScore;
+          } else {
+            next.remedialScore = Math.max(
+              0,
+              Math.min(100, Math.round(patch.remedialScore * 100) / 100)
+            );
+          }
+        }
+        if (patch.remedialTopics !== undefined) next.remedialTopics = patch.remedialTopics;
+        if (patch.remedialMethod !== undefined) next.remedialMethod = patch.remedialMethod;
+        if (patch.enrichmentActivity !== undefined)
+          next.enrichmentActivity = patch.enrichmentActivity;
+        if (patch.enrichmentProduct !== undefined)
+          next.enrichmentProduct = patch.enrichmentProduct;
+        if (patch.enrichmentNotes !== undefined) next.enrichmentNotes = patch.enrichmentNotes;
+        return next;
+      })
+    );
+  };
+
+  const handleUpdateTemplateKurmerMeta = (
+    patch: Partial<NonNullable<LjkTemplate['kurmerMeta']>> & { passingScore?: number }
+  ) => {
+    const { passingScore, ...metaPatch } = patch;
+    setTemplates((prev) =>
+      prev.map((t) => {
+        if (t.id !== activeTemplate.id) return t;
+        return {
+          ...t,
+          passingScore:
+            typeof passingScore === 'number'
+              ? Math.max(0, Math.min(100, Math.round(passingScore)))
+              : t.passingScore,
+          kurmerMeta: {
+            ...(t.kurmerMeta ?? {}),
+            ...metaPatch,
+          },
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
   };
 
   const handleSaveTemplate = (updated: LjkTemplate) => {
@@ -252,7 +671,9 @@ export default function App() {
       submissions,
       katrolByTemplate,
       activeTemplate.id,
-      markedTopScorersByTemplate
+      markedTopScorersByTemplate,
+      schoolIdentity,
+      rosterStudents
     );
     const json = serializeBackupJson(payload);
     const blob = new Blob([json], { type: 'application/json' });
@@ -283,6 +704,12 @@ export default function App() {
       setSubmissions(result.data.submissions);
       setKatrolByTemplate(result.data.katrolByTemplate);
       setMarkedTopScorersByTemplate(result.data.markedTopScorersByTemplate ?? {});
+      if (result.data.schoolIdentity) {
+        setSchoolIdentity(result.data.schoolIdentity);
+      }
+      if (result.data.rosterStudents) {
+        setRosterStudents(result.data.rosterStudents);
+      }
       setActiveTemplateId(result.data.activeTemplateId);
       setRestoreStatus({
         type: 'success',
@@ -294,18 +721,6 @@ export default function App() {
         message: 'Gagal membaca file JSON yang dipilih.',
       });
     }
-  };
-
-  const handleRestoreDemoData = () => {
-    setTemplates(INITIAL_TEMPLATES);
-    setSubmissions(buildSeedSubmissions());
-    setKatrolByTemplate(INITIAL_KATROL_BY_TEMPLATE);
-    setMarkedTopScorersByTemplate({});
-    setActiveTemplateId(INITIAL_TEMPLATES[0].id);
-    setRestoreStatus({
-      type: 'success',
-      message: 'Data contoh awal (2 template dan 18 lembar jawaban) berhasil dimuat ulang.',
-    });
   };
 
   const handleClearSubmissions = () => {
@@ -359,6 +774,25 @@ export default function App() {
               </button>
             );
           })}
+
+          <div className="pt-3 mt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setPhotoWizardOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2.5 text-left text-xs font-semibold text-teal-900 hover:bg-teal-100 transition"
+            >
+              <ScanSearch className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="truncate">Insert Template (Foto)</div>
+                <div className="truncate text-[10px] font-normal text-teal-700">
+                  Foto → Scan AI → Tulis Kunci
+                </div>
+              </div>
+            </button>
+          </div>
         </nav>
       </div>
 
@@ -463,17 +897,80 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setPhotoWizardOpen(true)}
+              title="Insert Template Kustom dari Foto LJK (Foto → Scan AI → Tulis Kunci)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 whitespace-nowrap shrink-0"
+            >
+              <ScanSearch className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              <span className="hidden md:inline">Insert Template (Foto)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isOnline && authUser && syncMeta.hasPendingCloudUpload && cloudBusy === 'idle') {
+                  void handleUploadToCloud(false);
+                } else {
+                  setActiveTab('cadangkan');
+                }
+              }}
+              title={
+                !isOnline
+                  ? 'Mode Offline — Data tersimpan otomatis di perangkat'
+                  : authUser && syncMeta.hasPendingCloudUpload
+                    ? 'Klik untuk upload perubahan lokal ke cloud'
+                    : 'Kelola Penyimpanan Perangkat & Cloud Sync'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
+                !isOnline
+                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : syncMeta.hasPendingCloudUpload
+                    ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {cloudBusy === 'uploading' || cloudBusy === 'downloading' ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-teal-700" aria-hidden="true" />
+              ) : !isOnline ? (
+                <CloudOff className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+              ) : syncMeta.hasPendingCloudUpload ? (
+                <CloudUpload className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              )}
+              <span className="hidden md:inline">
+                {cloudBusy === 'uploading'
+                  ? 'Upload...'
+                  : !isOnline
+                    ? 'Offline'
+                    : authUser
+                      ? syncMeta.hasPendingCloudUpload
+                        ? 'Upload Cloud'
+                        : 'Cloud Aktif'
+                      : 'Cloud Sync'}
+              </span>
+            </button>
+
+            <PWAInstallButton compact />
+
+            <button
+              type="button"
               onClick={() => setHelpOpen(true)}
               aria-label="Buka panduan penggunaan"
               className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 whitespace-nowrap shrink-0"
             >
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Panduan</span>
+              <span className="hidden xs:inline sm:inline">Panduan</span>
             </button>
           </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto">
+          <SchoolIdentityCard
+            identity={schoolIdentity}
+            onSave={setSchoolIdentity}
+          />
+
           {restoreStatus && activeTab !== 'cadangkan' && (
             <div
               role={restoreStatus.type === 'error' ? 'alert' : 'status'}
@@ -498,8 +995,18 @@ export default function App() {
           {activeTab === 'scan' && (
             <ScannerView
               template={activeTemplate}
+              submissions={templateSubmissions}
+              rosterStudents={rosterStudents}
+              onUpdateRosterStudents={(next) => {
+                setRosterStudents(next);
+                setRestoreStatus({
+                  type: 'success',
+                  message: `Daftar siswa tersinkron (${next.length} siswa aktif untuk koreksi LJK).`,
+                });
+              }}
               onSaveSubmission={handleSaveSubmission}
               onGoToRecap={() => setActiveTab('rekap')}
+              onGoToBackup={() => setActiveTab('cadangkan')}
             />
           )}
 
@@ -511,22 +1018,29 @@ export default function App() {
               onSaveTemplate={handleSaveTemplate}
               onCreateTemplate={handleCreateTemplate}
               onDeleteTemplate={handleDeleteTemplate}
+              onOpenPhotoTemplateWizard={() => setPhotoWizardOpen(true)}
             />
           )}
 
           {activeTab === 'rekap' && (
             <RecapKatrolView
               template={activeTemplate}
+              templates={templates}
               submissions={templateSubmissions}
+              allSubmissions={submissions}
               gradedSubmissions={gradedSubmissions}
+              katrolByTemplate={katrolByTemplate}
               summary={summary}
               itemAnalysis={itemAnalysis}
               katrolConfig={activeKatrolConfig}
               markedTopScorerIds={activeMarkedTopScorerIds}
+              schoolIdentity={schoolIdentity}
               onChangeKatrol={handleChangeKatrol}
               onToggleMarkTopScorers={handleToggleMarkTopScorers}
               onDeleteSubmission={handleDeleteSubmission}
               onImportSubmissions={handleImportSubmissions}
+              onUpdateSubmissionNotes={handleUpdateSubmissionNotes}
+              onUpdateSubmissionRemedial={handleUpdateSubmissionRemedial}
               onGoToScanner={() => setActiveTab('scan')}
             />
           )}
@@ -534,9 +1048,16 @@ export default function App() {
           {activeTab === 'analisis' && (
             <AnalysisChartsView
               template={activeTemplate}
+              templates={templates}
+              allSubmissions={submissions}
+              gradedSubmissions={gradedSubmissions}
+              katrolByTemplate={katrolByTemplate}
               summary={summary}
               itemAnalysis={itemAnalysis}
               katrolConfig={activeKatrolConfig}
+              schoolIdentity={schoolIdentity}
+              onUpdateTemplateKurmerMeta={handleUpdateTemplateKurmerMeta}
+              onUpdateSubmissionFollowUp={handleUpdateSubmissionFollowUp}
             />
           )}
 
@@ -544,16 +1065,26 @@ export default function App() {
             <BackupRoadmapView
               templates={templates}
               submissions={submissions}
+              rosterCount={rosterStudents.length}
+              authUser={authUser}
+              cloudBusy={cloudBusy}
+              syncMeta={syncMeta}
+              onGoogleSignIn={() => void handleGoogleSignIn()}
+              onGoogleSignOut={() => void handleGoogleSignOut()}
+              onUploadToCloud={() => void handleUploadToCloud(false)}
+              onDownloadFromCloud={() => void handleDownloadFromCloud()}
+              onToggleAutoUpload={(enabled) =>
+                setSyncMeta((prev) => ({ ...prev, autoUploadWhenOnline: enabled }))
+              }
               onExportJson={handleExportJson}
               onImportJsonFile={handleImportJsonFile}
-              onRestoreDemoData={handleRestoreDemoData}
               onClearSubmissions={handleClearSubmissions}
               restoreStatus={restoreStatus}
             />
           )}
         </main>
 
-        <footer className="py-6 px-4 text-center text-xs text-slate-500 border-t border-slate-200 bg-white mt-auto">
+        <footer className="py-6 px-4 pb-24 lg:pb-6 text-center text-xs text-slate-500 border-t border-slate-200 bg-white mt-auto">
           <p className="font-medium">
             KoreksiLJK &mdash; Powered by <span className="font-bold text-teal-700">Ilyas Auliya Alqarany Spensago @2026</span>
           </p>
@@ -562,6 +1093,58 @@ export default function App() {
           </p>
         </footer>
       </div>
+
+      {/* Android Bottom Navigation Bar */}
+      <nav
+        aria-label="Navigasi bawah seluler"
+        className="no-print fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-5">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 py-2 min-h-[56px] text-[11px] font-medium transition ${
+                  active ? 'text-teal-700 font-semibold' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 inset-x-3 h-0.5 rounded-b-full bg-teal-700"
+                  />
+                )}
+                <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-full px-1">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <OfflineIndicator
+        hasPendingCloudUpload={syncMeta.hasPendingCloudUpload}
+        isSyncing={cloudBusy === 'uploading'}
+        onOpenCloudSync={() => setActiveTab('cadangkan')}
+      />
+
+      <PhotoTemplateWizardModal
+        open={photoWizardOpen}
+        existingTemplateCount={templates.length}
+        onClose={() => setPhotoWizardOpen(false)}
+        onSaveNewTemplate={(created, goToScannerAfter) => {
+          handleCreateTemplate(created);
+          setRestoreStatus({
+            type: 'success',
+            message: `Template kustom "${created.name}" (${created.questionCount} soal) berhasil dibuat dari foto LJK.`,
+          });
+          setActiveTab(goToScannerAfter ? 'scan' : 'template');
+        }}
+      />
 
       <HelpModal
         open={helpOpen}

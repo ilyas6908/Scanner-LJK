@@ -1,0 +1,391 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root workspace metadata and school identity owned by an authenticated teacher.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified Google account email of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the teacher."
+        },
+        "activeTemplateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Currently selected LJK template ID."
+        },
+        "schoolIdentity": {
+          "type": "object",
+          "description": "School and teacher metadata used on reports and certificates."
+        },
+        "totalTemplates": {
+          "type": "integer",
+          "description": "Number of synced templates."
+        },
+        "totalSubmissions": {
+          "type": "integer",
+          "description": "Number of synced student submissions."
+        },
+        "totalRosterStudents": {
+          "type": "integer",
+          "description": "Number of synced roster students."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud workspace was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest workspace update."
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest upload sync."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "activeTemplateId",
+        "schoolIdentity",
+        "totalTemplates",
+        "totalSubmissions",
+        "totalRosterStudents",
+        "createdAt",
+        "updatedAt",
+        "lastSyncedAt"
+      ]
+    },
+    "LjkTemplateDoc": {
+      "title": "LjkTemplateDoc",
+      "description": "An LJK exam template with answer keys, Katrol settings, and marked top scorer IDs.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "examDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "packageCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "questionCount": {
+          "type": "integer"
+        },
+        "optionCount": {
+          "type": "integer"
+        },
+        "columns": {
+          "type": "integer"
+        },
+        "passingScore": {
+          "type": "number"
+        },
+        "wrongPenalty": {
+          "type": "number"
+        },
+        "layoutPreset": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "institutionHeader": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "examSubtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "hasEssaySection": {
+          "type": "boolean"
+        },
+        "sections": {
+          "type": "array"
+        },
+        "scoringConfig": {
+          "type": "object",
+          "description": "Question-type-based scoring weights, penalty, PG complex mode, and scale mode."
+        },
+        "kurmerMeta": {
+          "type": "object",
+          "description": "Kurikulum Merdeka 2026 metadata (fase, semester, academicYear, assessmentType, enrichmentThreshold, city)."
+        },
+        "sourcePhotoSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "questions": {
+          "type": "array"
+        },
+        "katrolConfig": {
+          "type": "object"
+        },
+        "markedTopScorerIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "subject",
+        "className",
+        "examDate",
+        "packageCode",
+        "questionCount",
+        "optionCount",
+        "columns",
+        "passingScore",
+        "wrongPenalty",
+        "questions",
+        "katrolConfig",
+        "markedTopScorerIds",
+        "createdAt",
+        "updatedAt",
+        "syncedAt"
+      ]
+    },
+    "StudentSubmissionDoc": {
+      "title": "StudentSubmissionDoc",
+      "description": "Scanned or manually entered student LJK submission.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "attendanceNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "scannedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "source": {
+          "type": "string",
+          "enum": ["camera", "upload", "simulation", "manual"]
+        },
+        "answerItems": {
+          "type": "array"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "wrongCount": {
+          "type": "integer"
+        },
+        "blankCount": {
+          "type": "integer"
+        },
+        "multipleCount": {
+          "type": "integer"
+        },
+        "rawScore": {
+          "type": "number"
+        },
+        "confidenceScore": {
+          "type": "number"
+        },
+        "remedialScore": {
+          "type": "number"
+        },
+        "remedialTopics": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "remedialMethod": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "enrichmentActivity": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "enrichmentProduct": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "enrichmentNotes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "templateId",
+        "studentName",
+        "studentId",
+        "className",
+        "scannedAt",
+        "source",
+        "answerItems",
+        "correctCount",
+        "wrongCount",
+        "blankCount",
+        "multipleCount",
+        "rawScore",
+        "syncedAt"
+      ]
+    },
+    "RosterChunkDoc": {
+      "title": "RosterChunkDoc",
+      "description": "Chunk of up to 200 student roster records to stay well below the 1MB Firestore document limit.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "students": {
+          "type": "array"
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "chunkIndex", "students", "syncedAt"]
+    },
+    "RemedialScheduleDoc": {
+      "title": "RemedialScheduleDoc",
+      "description": "Scheduled remedial calendar configuration and class sessions for a template.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "config": {
+          "type": "object"
+        },
+        "sessions": {
+          "type": "array"
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "templateId", "config", "sessions", "syncedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Owner-isolated root workspace profile and school identity."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/LjkTemplateDoc" },
+      "description": "Owner-isolated LJK exam templates, answer keys, and Katrol configuration."
+    },
+    "/users/{userId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/StudentSubmissionDoc" },
+      "description": "Owner-isolated scanned or manual student LJK submissions."
+    },
+    "/users/{userId}/rosterChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/RosterChunkDoc" },
+      "description": "Owner-isolated student roster chunks (up to 200 students per doc)."
+    },
+    "/users/{userId}/remedialSchedules/{templateId}": {
+      "schema": { "$ref": "#/entities/RemedialScheduleDoc" },
+      "description": "Owner-isolated remedial calendar schedules per template."
+    }
+  }
+}

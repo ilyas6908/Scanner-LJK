@@ -1,65 +1,123 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   CheckCircle2,
-  Download,
   FileImage,
+  FileSpreadsheet,
+  HardDrive,
+  Lightbulb,
+  Pencil,
+  Plus,
   RefreshCw,
   RotateCw,
   ScanLine,
-  Sparkles,
+  Search,
+  Trash2,
   Upload,
+  UserCheck,
+  Users,
   VideoOff,
+  WifiOff,
+  X,
 } from 'lucide-react';
-import type { AnswerSelection, LjkTemplate, OptionLetter, StudentSubmission } from '../types/ljk';
-import { OPTION_LETTERS, gradeAnswers } from '../utils/scoring';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import type {
+  AnswerSelection,
+  LjkTemplate,
+  OptionLetter,
+  RosterStudent,
+  StudentSubmission,
+} from '../types/ljk';
+import { JUNIOR_HIGH_CLASS_OPTIONS } from '../data/seedData';
+import { normalizeClassName } from '../utils/csvImporter';
+import {
+  OPTION_LETTERS,
+  formatQuestionKeyDisplay,
+  getOptionDisplayLabel,
+  getQuestionCorrectOptions,
+  getQuestionDisplayLabel,
+  gradeAnswers,
+  isAnswerOptionSelected,
+  isSelectionCorrect,
+} from '../utils/scoring';
 import {
   analyzeOmrBuffer,
-  renderLjkSheetToCanvas,
   type OmrScanResult,
   type PixelBuffer,
 } from '../utils/omrEngine';
 import { HelpTooltip } from './HelpTooltip';
+import { PWAInstallButton } from './PWAInstallButton';
+import { RosterImportModal } from './RosterImportModal';
+import { ScanTipsModal } from './ScanTipsModal';
 
 interface ScannerViewProps {
   template: LjkTemplate;
+  submissions: StudentSubmission[];
+  rosterStudents: RosterStudent[];
+  onUpdateRosterStudents: (next: RosterStudent[]) => void;
   onSaveSubmission: (submission: StudentSubmission) => void;
   onGoToRecap: () => void;
+  onGoToBackup?: () => void;
 }
 
-type ScanMode = 'camera' | 'upload' | 'simulation';
+type ScanMode = 'camera' | 'upload';
 
-const DEMO_PROFILES: Array<{
-  id: string;
-  label: string;
-  name: string;
-  nis: string;
-  absen: string;
-  accuracy: number;
-}> = [
-  { id: 'high', label: 'Siswa Nilai Tinggi (~90%)', name: 'Raffi Ahmad Fauzan', nis: '241199', absen: '19', accuracy: 0.9 },
-  { id: 'mid', label: 'Siswa Nilai Sedang (~70%)', name: 'Nadia Kusuma Putri', nis: '241200', absen: '20', accuracy: 0.7 },
-  { id: 'low', label: 'Siswa Remedial (~45%)', name: 'Bima Pratama', nis: '241201', absen: '21', accuracy: 0.45 },
-];
+const OFFLINE_NOTIF_DISMISSED_KEY = 'koreksiljk_dismiss_home_offline_notif';
 
 export const ScannerView: React.FC<ScannerViewProps> = ({
   template,
+  submissions,
+  rosterStudents,
+  onUpdateRosterStudents,
   onSaveSubmission,
   onGoToRecap,
+  onGoToBackup,
 }) => {
-  const [mode, setMode] = useState<ScanMode>('simulation');
+  const isOnline = useOnlineStatus();
+  const [showOfflineNotice, setShowOfflineNotice] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(OFFLINE_NOTIF_DISMISSED_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [mode, setMode] = useState<ScanMode>('upload');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
   const [sensitivity, setSensitivity] = useState<number>(28); // 15..50 (%)
   const [rotationDeg, setRotationDeg] = useState<number>(0);
-  const [simProfileId, setSimProfileId] = useState<string>('high');
-  const [simTilt, setSimTilt] = useState<boolean>(false);
 
   const [scanResult, setScanResult] = useState<OmrScanResult | null>(null);
   const [editedAnswers, setEditedAnswers] = useState<AnswerSelection[]>([]);
-  const [scanSource, setScanSource] = useState<StudentSubmission['source']>('simulation');
+  const [scanSource, setScanSource] = useState<StudentSubmission['source']>('upload');
+
+  const initialClass = useMemo(() => {
+    const norm = normalizeClassName(template.className, '');
+    return JUNIOR_HIGH_CLASS_OPTIONS.includes(norm) ? norm : '7A';
+  }, [template.className]);
+
+  const [selectedRosterClass, setSelectedRosterClass] = useState<string>(initialClass);
+  const [rosterSearch, setRosterSearch] = useState<string>('');
+  const [selectedRosterStudentId, setSelectedRosterStudentId] = useState<string | null>(null);
+  const [rosterModalOpen, setRosterModalOpen] = useState(false);
+  const [scanTipsOpen, setScanTipsOpen] = useState(false);
+
+  // Inline CRUD state for roster students
+  const [addingRosterStudent, setAddingRosterStudent] = useState(false);
+  const [newRosterAbsen, setNewRosterAbsen] = useState('');
+  const [newRosterNis, setNewRosterNis] = useState('');
+  const [newRosterName, setNewRosterName] = useState('');
+  const [newRosterClass, setNewRosterClass] = useState(initialClass);
+
+  const [editingRosterId, setEditingRosterId] = useState<string | null>(null);
+  const [editRosterAbsen, setEditRosterAbsen] = useState('');
+  const [editRosterNis, setEditRosterNis] = useState('');
+  const [editRosterName, setEditRosterName] = useState('');
+  const [editRosterClass, setEditRosterClass] = useState('');
+  const [confirmDeleteRosterId, setConfirmDeleteRosterId] = useState<string | null>(null);
 
   const [studentName, setStudentName] = useState('');
   const [studentId, setStudentId] = useState('');
@@ -83,7 +141,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   }, []);
 
   useEffect(() => {
-    setClassName(template.className);
+    const norm = normalizeClassName(template.className, '');
+    if (JUNIOR_HIGH_CLASS_OPTIONS.includes(norm)) {
+      setSelectedRosterClass(norm);
+      setClassName(norm);
+    } else {
+      setClassName(template.className);
+    }
   }, [template.id, template.className]);
 
   useEffect(() => {
@@ -91,6 +155,149 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       stopCamera();
     };
   }, [stopCamera]);
+
+  const extraRosterClasses = useMemo(() => {
+    const standard = new Set(JUNIOR_HIGH_CLASS_OPTIONS);
+    const extras = new Set<string>();
+    for (const s of rosterStudents) {
+      if (s.className && !standard.has(s.className)) {
+        extras.add(s.className);
+      }
+    }
+    return Array.from(extras).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [rosterStudents]);
+
+  const classStudentCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of rosterStudents) {
+      counts.set(s.className, (counts.get(s.className) ?? 0) + 1);
+    }
+    return counts;
+  }, [rosterStudents]);
+
+  const studentsInSelectedClass = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    return rosterStudents
+      .filter((s) => s.className === selectedRosterClass)
+      .filter((s) => {
+        if (!q) return true;
+        return (
+          s.studentName.toLowerCase().includes(q) ||
+          s.studentId.toLowerCase().includes(q) ||
+          s.attendanceNumber.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const na = Number(a.attendanceNumber);
+        const nb = Number(b.attendanceNumber);
+        if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+        return a.studentName.localeCompare(b.studentName, 'id');
+      });
+  }, [rosterStudents, selectedRosterClass, rosterSearch]);
+
+  const correctedKeysForTemplate = useMemo(() => {
+    const keys = new Set<string>();
+    for (const sub of submissions) {
+      if (sub.studentId) keys.add(`${sub.className}::id::${sub.studentId.trim()}`);
+      if (sub.studentName) keys.add(`${sub.className}::name::${sub.studentName.trim().toLowerCase()}`);
+    }
+    return keys;
+  }, [submissions]);
+
+  const isRosterStudentCorrected = useCallback(
+    (st: RosterStudent) =>
+      correctedKeysForTemplate.has(`${st.className}::id::${st.studentId.trim()}`) ||
+      correctedKeysForTemplate.has(`${st.className}::name::${st.studentName.trim().toLowerCase()}`),
+    [correctedKeysForTemplate]
+  );
+
+  const handleSelectRosterClass = (cls: string) => {
+    setSelectedRosterClass(cls);
+    setClassName(cls);
+    setNewRosterClass(cls);
+    setSelectedRosterStudentId(null);
+    setRosterSearch('');
+    setEditingRosterId(null);
+    setConfirmDeleteRosterId(null);
+    setFormError(null);
+  };
+
+  const handlePickRosterStudent = (st: RosterStudent) => {
+    setSelectedRosterStudentId(st.id);
+    setStudentName(st.studentName);
+    setStudentId(st.studentId);
+    setAttendanceNumber(st.attendanceNumber);
+    setClassName(st.className);
+    setFormError(null);
+    setSavedNotice(null);
+  };
+
+  const handleAddRosterStudent = () => {
+    const nameTrim = newRosterName.trim();
+    if (!nameTrim) return;
+    const targetCls = normalizeClassName(newRosterClass || selectedRosterClass, selectedRosterClass);
+    const sameClassCount = rosterStudents.filter((s) => s.className === targetCls).length;
+    const nextAbsen = newRosterAbsen.trim() || String(sameClassCount + 1).padStart(2, '0');
+    const nextNis = newRosterNis.trim() || `${targetCls}-${String(sameClassCount + 1).padStart(3, '0')}`;
+    const created: RosterStudent = {
+      id: `ros-${targetCls.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      studentName: nameTrim,
+      studentId: nextNis,
+      attendanceNumber: nextAbsen,
+      className: targetCls,
+    };
+    onUpdateRosterStudents([...rosterStudents, created]);
+    setSelectedRosterClass(targetCls);
+    handlePickRosterStudent(created);
+    setNewRosterAbsen('');
+    setNewRosterNis('');
+    setNewRosterName('');
+    setAddingRosterStudent(false);
+  };
+
+  const startEditRosterStudent = (st: RosterStudent) => {
+    setEditingRosterId(st.id);
+    setEditRosterAbsen(st.attendanceNumber);
+    setEditRosterNis(st.studentId);
+    setEditRosterName(st.studentName);
+    setEditRosterClass(st.className);
+    setConfirmDeleteRosterId(null);
+  };
+
+  const handleSaveEditRosterStudent = () => {
+    if (!editingRosterId || !editRosterName.trim()) return;
+    const targetCls = normalizeClassName(editRosterClass || selectedRosterClass, selectedRosterClass);
+    const updatedList = rosterStudents.map((st) =>
+      st.id === editingRosterId
+        ? {
+            ...st,
+            studentName: editRosterName.trim(),
+            studentId: editRosterNis.trim() || st.studentId,
+            attendanceNumber: editRosterAbsen.trim() || st.attendanceNumber,
+            className: targetCls,
+          }
+        : st
+    );
+    onUpdateRosterStudents(updatedList);
+    if (selectedRosterStudentId === editingRosterId) {
+      setStudentName(editRosterName.trim());
+      setStudentId(editRosterNis.trim() || studentId);
+      setAttendanceNumber(editRosterAbsen.trim() || attendanceNumber);
+      setClassName(targetCls);
+    }
+    setEditingRosterId(null);
+  };
+
+  const handleDeleteRosterStudent = (id: string) => {
+    onUpdateRosterStudents(rosterStudents.filter((st) => st.id !== id));
+    if (selectedRosterStudentId === id) {
+      setSelectedRosterStudentId(null);
+    }
+    if (editingRosterId === id) {
+      setEditingRosterId(null);
+    }
+    setConfirmDeleteRosterId(null);
+  };
 
   const drawScanOverlay = useCallback(
     (sourceCanvas: HTMLCanvasElement, result: OmrScanResult) => {
@@ -128,17 +335,27 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       // Draw bubble detection indicators
       const rMarker = Math.max(8, preview.width * 0.012);
       for (const qRes of result.questions) {
-        const keyOpt = template.questions[qRes.questionNumber - 1]?.correctOption;
+        const qItem = template.questions[qRes.questionNumber - 1];
+        const keyOpts = getQuestionCorrectOptions(qItem);
+        const isCorrect = isSelectionCorrect(qRes.selected, qItem);
         for (const b of qRes.bubbles) {
           if (b.isMarked) {
-            const isCorrect = qRes.selected === keyOpt;
+            const optIsExpected = keyOpts.includes(b.option);
             ctx.strokeStyle =
-              qRes.selected === 'MULTIPLE' ? '#d97706' : isCorrect ? '#16a34a' : '#dc2626';
+              qRes.selected === 'MULTIPLE'
+                ? '#d97706'
+                : qItem?.allowMultipleAnswers
+                  ? optIsExpected
+                    ? '#16a34a'
+                    : '#dc2626'
+                  : isCorrect
+                    ? '#16a34a'
+                    : '#dc2626';
             ctx.lineWidth = Math.max(2.5, preview.width * 0.0032);
             ctx.beginPath();
             ctx.arc(b.pixelX, b.pixelY, rMarker, 0, Math.PI * 2);
             ctx.stroke();
-          } else if (b.option === keyOpt && qRes.selected !== keyOpt) {
+          } else if (keyOpts.includes(b.option) && !isSelectionCorrect(qRes.selected, qItem)) {
             // Dashed ring showing correct answer key when student missed it
             ctx.setLineDash([4, 3]);
             ctx.strokeStyle = '#0284c7';
@@ -191,7 +408,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     stopCamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError(
-        'Browser atau perangkat ini tidak menyediakan akses kamera langsung. Gunakan mode Upload Foto LJK atau Simulasi Uji Scan.'
+        'Browser atau perangkat ini tidak menyediakan akses kamera langsung. Gunakan mode Upload Foto LJK.'
       );
       return;
     }
@@ -208,7 +425,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       setCameraActive(true);
     } catch {
       setCameraError(
-        'Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap dapat menguji koreksi melalui Upload Foto LJK atau Simulasi Uji Scan.'
+        'Izin kamera ditolak atau kamera tidak ditemukan. Gunakan mode Upload Foto LJK untuk memilih file gambar lembar jawaban.'
       );
     }
   };
@@ -263,72 +480,24 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     e.target.value = '';
   };
 
-  const generateAndScanSimulation = useCallback(
-    (profileId: string, tilt: boolean) => {
-      const profile = DEMO_PROFILES.find((p) => p.id === profileId) ?? DEMO_PROFILES[0];
-      const opts = OPTION_LETTERS.slice(0, template.optionCount);
-
-      const generatedAnswers: AnswerSelection[] = template.questions.map((q, idx) => {
-        // Deterministic pseudo-random based on index and profile
-        const hash = ((idx + 1) * 37 + profile.nis.charCodeAt(4) * 13) % 100;
-        if (hash < profile.accuracy * 100) {
-          return q.correctOption;
-        }
-        if (idx === template.questionCount - 1 && profileId === 'low') {
-          return null; // blank example
-        }
-        const wrongOpts = opts.filter((o) => o !== q.correctOption);
-        return wrongOpts[hash % wrongOpts.length];
-      });
-
-      const canvas = sourceCanvasRef.current ?? document.createElement('canvas');
-      sourceCanvasRef.current = canvas;
-      canvas.width = 900;
-      canvas.height = 1272;
-
-      renderLjkSheetToCanvas(canvas, template, {
-        studentName: profile.name,
-        studentId: profile.nis,
-        filledAnswers: generatedAnswers,
-        rotationDeg: tilt ? 1.8 : 0,
-        addNoise: true,
-      });
-
-      setStudentName(profile.name);
-      setStudentId(profile.nis);
-      setAttendanceNumber(profile.absen);
-      setClassName(template.className);
-      runOmrOnSourceCanvas(canvas, 'simulation', sensitivity);
-    },
-    [template, sensitivity, runOmrOnSourceCanvas]
-  );
-
-  // Run initial simulation preview automatically on first mount so stage is populated & ready
-  useEffect(() => {
-    if (mode === 'simulation' && !scanResult) {
-      generateAndScanSimulation(simProfileId, simTilt);
-    }
-  }, [mode, scanResult, simProfileId, simTilt, generateAndScanSimulation]);
-
-  const handleDownloadSamplePng = () => {
-    if (!sourceCanvasRef.current) return;
-    sourceCanvasRef.current.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `contoh-ljk-${studentId || 'siswa'}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, 'image/png');
-  };
-
-  const handleOverrideAnswer = (qIndex: number, value: AnswerSelection) => {
+  const handleOverrideAnswer = (qIndex: number, value: OptionLetter) => {
+    const q = template.questions[qIndex];
     setEditedAnswers((prev) => {
       const next = [...prev];
-      next[qIndex] = next[qIndex] === value ? null : value;
+      const current = next[qIndex] ?? null;
+      if (q?.allowMultipleAnswers) {
+        const arr: OptionLetter[] = Array.isArray(current)
+          ? current
+          : typeof current === 'string' && OPTION_LETTERS.includes(current as OptionLetter)
+            ? [current as OptionLetter]
+            : [];
+        const updated: OptionLetter[] = arr.includes(value)
+          ? arr.filter((o) => o !== value)
+          : OPTION_LETTERS.filter((o) => arr.includes(o) || o === value);
+        next[qIndex] = updated.length > 0 ? updated : null;
+      } else {
+        next[qIndex] = current === value ? null : value;
+      }
       return next;
     });
     setSavedNotice(null);
@@ -377,8 +546,75 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   const activeOptions: OptionLetter[] = OPTION_LETTERS.slice(0, template.optionCount);
 
+  const dismissOfflineNotice = () => {
+    setShowOfflineNotice(false);
+    try {
+      sessionStorage.setItem(OFFLINE_NOTIF_DISMISSED_KEY, '1');
+    } catch {
+      // ignore sessionStorage failures
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {(showOfflineNotice || !isOnline) && (
+        <div
+          role="status"
+          className={`flex flex-col gap-3 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+            isOnline
+              ? 'border-teal-200 bg-teal-50/70 text-teal-950'
+              : 'border-amber-300 bg-amber-50 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {isOnline ? (
+              <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+            ) : (
+              <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            )}
+            <div className="text-xs leading-relaxed">
+              <div className="font-semibold">
+                {isOnline
+                  ? 'Bisa Koreksi Offline — Scan & Simpan Nilai Tanpa Internet'
+                  : 'Sedang Offline — Koreksi LJK Tetap Berjalan Normal'}
+              </div>
+              <p className={isOnline ? 'text-teal-900/80' : 'text-amber-900/90'}>
+                {isOnline
+                  ? 'Pemindaian kamera/foto OMR, perhitungan nilai sesuai bentuk soal, dan penyimpanan hasil scan bekerja langsung di perangkat tanpa koneksi internet, serta siap diunggah ke cloud kapan saja.'
+                  : 'Anda dapat terus memindai LJK dan menyimpan nilai siswa ke memori perangkat. Perubahan otomatis siap diunggah ke cloud saat perangkat kembali online.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+            <PWAInstallButton compact label="Instal di HP / Tablet" />
+            {onGoToBackup && (
+              <button
+                type="button"
+                onClick={onGoToBackup}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  isOnline
+                    ? 'border-teal-300 bg-white text-teal-800 hover:bg-teal-100'
+                    : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                Kelola Offline &amp; Cloud
+              </button>
+            )}
+            {isOnline && (
+              <button
+                type="button"
+                onClick={dismissOfflineNotice}
+                aria-label="Tutup notifikasi mode koreksi offline"
+                className="rounded-lg p-1.5 text-teal-700 hover:bg-teal-100"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
@@ -386,58 +622,56 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Template aktif: <span className="font-medium text-slate-900">{template.name}</span> ·{' '}
-            <span className="tabular-nums">{template.questionCount} soal</span> · Opsi A–
-            {activeOptions[activeOptions.length - 1]} · KKM{' '}
-            <span className="tabular-nums">{template.passingScore}</span>
+            <span className="tabular-nums">{template.questionCount} soal</span> ·{' '}
+            {template.layoutPreset === 'mojokerto_asas'
+              ? 'Bag. I (A–D) & II (1–4)'
+              : `Opsi A–${activeOptions[activeOptions.length - 1]}`}{' '}
+            · KKM <span className="tabular-nums">{template.passingScore}</span>
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              setMode('camera');
-              startCamera(facingMode);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              mode === 'camera'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={() => setScanTipsOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 whitespace-nowrap shrink-0 transition-colors"
           >
-            <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-            Kamera Live
+            <Lightbulb className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+            Tips Scan Optimal
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              stopCamera();
-              setMode('upload');
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              mode === 'upload'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-            Upload Foto LJK
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              stopCamera();
-              setMode('simulation');
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              mode === 'simulation'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Simulasi Uji Scan
-          </button>
+
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('camera');
+                startCamera(facingMode);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                mode === 'camera'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              Kamera Live
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                setMode('upload');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                mode === 'upload'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Upload Foto LJK
+            </button>
+          </div>
         </div>
       </div>
 
@@ -529,7 +763,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setRotationDeg((r) => (r + 90) % 360)}
@@ -538,6 +772,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Putar {rotationDeg}°
                 </button>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-3.5 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50 whitespace-nowrap shrink-0">
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  Kamera HP
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleImageUpload}
+                    className="sr-only"
+                  />
+                </label>
                 <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0">
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   Pilih Gambar LJK
@@ -548,60 +793,6 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     className="sr-only"
                   />
                 </label>
-              </div>
-            </div>
-          )}
-
-          {mode === 'simulation' && (
-            <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-              <div className="flex flex-wrap items-end gap-3">
-                <div>
-                  <label
-                    htmlFor="sim-profile"
-                    className="block text-xs font-medium text-slate-700 mb-1"
-                  >
-                    Skenario Lembar Terisi
-                  </label>
-                  <select
-                    id="sim-profile"
-                    value={simProfileId}
-                    onChange={(e) => setSimProfileId(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900"
-                  >
-                    {DEMO_PROFILES.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 pb-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={simTilt}
-                    onChange={(e) => setSimTilt(e.target.checked)}
-                    className="rounded border-slate-300 text-teal-700"
-                  />
-                  Simulasi Kertas Miring (1,8°)
-                </label>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadSamplePng}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Unduh PNG LJK
-                </button>
-                <button
-                  type="button"
-                  onClick={() => generateAndScanSimulation(simProfileId, simTilt)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
-                >
-                  <ScanLine className="h-3.5 w-3.5" aria-hidden="true" />
-                  Scan Simulasi LJK
-                </button>
               </div>
             </div>
           )}
@@ -648,10 +839,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
           {/* Visual OMR Detection Overlay Canvas */}
           <div className="rounded-lg border border-slate-200 bg-slate-100 p-3 flex flex-col items-center justify-center">
+            {!scanResult && (
+              <div className="w-full py-12 px-4 text-center space-y-2">
+                <FileImage className="mx-auto h-9 w-9 text-slate-400" aria-hidden="true" />
+                <p className="text-xs font-semibold text-slate-700">
+                  Belum ada lembar LJK yang dipindai
+                </p>
+                <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                  Pilih gambar/foto LJK di atas atau beralih ke Kamera Live, lalu pilih nama siswa pada daftar kelas untuk menyimpan nilai nyata.
+                </p>
+              </div>
+            )}
             <canvas
               ref={previewCanvasRef}
               data-testid="omr-preview-canvas"
-              className="max-h-[540px] w-auto max-w-full rounded border border-slate-200 bg-white shadow-xs"
+              className={`max-h-[540px] w-auto max-w-full rounded border border-slate-200 bg-white shadow-xs ${
+                scanResult ? 'block' : 'hidden'
+              }`}
             />
             <div className="mt-2.5 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-600">
               <span className="inline-flex items-center gap-1.5">
@@ -726,6 +930,364 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </div>
           </div>
 
+          {/* Synced Class (7A-9H) & Student Roster Picker + CRUD for LJK Correction */}
+          <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                <Users className="h-4 w-4 text-teal-700 shrink-0" aria-hidden="true" />
+                <span>Daftar Siswa LJK (7A – 9H)</span>
+                <span className="rounded bg-teal-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-teal-900 tabular-nums">
+                  {rosterStudents.length} Siswa Nyata
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingRosterStudent((v) => !v);
+                    setNewRosterClass(selectedRosterClass);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Tambah Siswa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRosterModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                  Kelola / Excel ({rosterStudents.length})
+                </button>
+              </div>
+            </div>
+
+            {addingRosterStudent && (
+              <div className="rounded-lg border border-teal-300 bg-white p-2.5 space-y-2">
+                <div className="text-[11px] font-bold text-teal-900">
+                  Tambah Siswa Baru ke Daftar Nyata
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5">
+                  <input
+                    type="text"
+                    value={newRosterAbsen}
+                    onChange={(e) => setNewRosterAbsen(e.target.value)}
+                    placeholder="Absen"
+                    aria-label="Absen siswa baru"
+                    className="sm:col-span-2 rounded border border-slate-200 px-2 py-1 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={newRosterNis}
+                    onChange={(e) => setNewRosterNis(e.target.value)}
+                    placeholder="NIS"
+                    aria-label="NIS siswa baru"
+                    className="sm:col-span-3 rounded border border-slate-200 px-2 py-1 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={newRosterName}
+                    onChange={(e) => setNewRosterName(e.target.value)}
+                    placeholder="Nama lengkap siswa..."
+                    aria-label="Nama lengkap siswa baru"
+                    className="col-span-2 sm:col-span-5 rounded border border-slate-200 px-2 py-1 text-xs"
+                  />
+                  <select
+                    aria-label="Kelas siswa baru"
+                    value={newRosterClass}
+                    onChange={(e) => setNewRosterClass(e.target.value)}
+                    className="sm:col-span-2 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
+                  >
+                    {JUNIOR_HIGH_CLASS_OPTIONS.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAddingRosterStudent(false)}
+                    className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!newRosterName.trim()}
+                    onClick={handleAddRosterStudent}
+                    className="inline-flex items-center gap-1 rounded bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-45"
+                  >
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    Simpan Siswa
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-5">
+                <label htmlFor="scanner-class-dropdown" className="sr-only">
+                  Pilih Kelas 7A sampai 9H
+                </label>
+                <select
+                  id="scanner-class-dropdown"
+                  value={selectedRosterClass}
+                  onChange={(e) => handleSelectRosterClass(e.target.value)}
+                  className="w-full rounded-lg border border-teal-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                >
+                  <optgroup label="Kelas VII (7A – 7H)">
+                    {JUNIOR_HIGH_CLASS_OPTIONS.filter((c) => c.startsWith('7')).map((cls) => {
+                      const cnt = classStudentCounts.get(cls) ?? 0;
+                      return (
+                        <option key={cls} value={cls}>
+                          Kelas {cls}{cnt > 0 ? ` (${cnt} siswa)` : ''}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                  <optgroup label="Kelas VIII (8A – 8H)">
+                    {JUNIOR_HIGH_CLASS_OPTIONS.filter((c) => c.startsWith('8')).map((cls) => {
+                      const cnt = classStudentCounts.get(cls) ?? 0;
+                      return (
+                        <option key={cls} value={cls}>
+                          Kelas {cls}{cnt > 0 ? ` (${cnt} siswa)` : ''}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                  <optgroup label="Kelas IX (9A – 9H)">
+                    {JUNIOR_HIGH_CLASS_OPTIONS.filter((c) => c.startsWith('9')).map((cls) => {
+                      const cnt = classStudentCounts.get(cls) ?? 0;
+                      return (
+                        <option key={cls} value={cls}>
+                          Kelas {cls}{cnt > 0 ? ` (${cnt} siswa)` : ''}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                  {extraRosterClasses.length > 0 && (
+                    <optgroup label="Kelas Lainnya">
+                      {extraRosterClasses.map((cls) => (
+                        <option key={cls} value={cls}>
+                          Kelas {cls} ({classStudentCounts.get(cls) ?? 0} siswa)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+
+              <div className="sm:col-span-7 relative">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder={`Cari nama / absen di kelas ${selectedRosterClass}...`}
+                  aria-label={`Cari siswa di kelas ${selectedRosterClass}`}
+                  className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Students list for selected class with Pilih / Ubah / Hapus */}
+            <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <div className="flex items-center justify-between bg-slate-50 px-3 py-1.5 border-b border-slate-200 text-[11px] text-slate-600">
+                <span>
+                  Daftar Siswa Kelas <strong className="text-slate-900">{selectedRosterClass}</strong>
+                </span>
+                <span className="font-mono tabular-nums">
+                  {studentsInSelectedClass.length} siswa · Klik nama, Ubah, atau Hapus
+                </span>
+              </div>
+
+              {studentsInSelectedClass.length === 0 ? (
+                <div className="p-3 text-center text-xs text-slate-500 space-y-1.5">
+                  <p>Belum ada daftar nama siswa untuk kelas {selectedRosterClass}.</p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingRosterStudent(true);
+                        setNewRosterClass(selectedRosterClass);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:text-teal-800 underline"
+                    >
+                      + Tambah siswa manual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRosterModalOpen(true)}
+                      className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-slate-900 underline"
+                    >
+                      Impor dari Excel/CSV
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                  {studentsInSelectedClass.map((st) => {
+                    const isSelected = selectedRosterStudentId === st.id;
+                    const alreadyDone = isRosterStudentCorrected(st);
+                    const isEditing = editingRosterId === st.id;
+                    const isConfirmDelete = confirmDeleteRosterId === st.id;
+
+                    if (isEditing) {
+                      return (
+                        <div key={st.id} className="bg-amber-50/60 p-2 space-y-1.5">
+                          <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5">
+                            <input
+                              type="text"
+                              value={editRosterAbsen}
+                              onChange={(e) => setEditRosterAbsen(e.target.value)}
+                              placeholder="Absen"
+                              aria-label="Edit absen siswa"
+                              className="sm:col-span-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                            />
+                            <input
+                              type="text"
+                              value={editRosterNis}
+                              onChange={(e) => setEditRosterNis(e.target.value)}
+                              placeholder="NIS"
+                              aria-label="Edit NIS siswa"
+                              className="sm:col-span-3 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                            />
+                            <input
+                              type="text"
+                              value={editRosterName}
+                              onChange={(e) => setEditRosterName(e.target.value)}
+                              placeholder="Nama siswa"
+                              aria-label="Edit nama siswa"
+                              className="col-span-2 sm:col-span-5 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <select
+                              aria-label="Edit kelas siswa"
+                              value={editRosterClass}
+                              onChange={(e) => setEditRosterClass(e.target.value)}
+                              className="sm:col-span-2 rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-semibold"
+                            >
+                              {JUNIOR_HIGH_CLASS_OPTIONS.map((cls) => (
+                                <option key={cls} value={cls}>
+                                  {cls}
+                                </option>
+                              ))}
+                              {extraRosterClasses.map((cls) => (
+                                <option key={cls} value={cls}>
+                                  {cls}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingRosterId(null)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editRosterName.trim()}
+                              onClick={handleSaveEditRosterStudent}
+                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-45"
+                            >
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              Simpan
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={st.id}
+                        className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 text-xs transition-colors ${
+                          isSelected ? 'bg-teal-50 text-teal-950' : 'hover:bg-slate-50 text-slate-800'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handlePickRosterStudent(st)}
+                          className="flex flex-1 items-center gap-2 min-w-0 text-left py-0.5"
+                        >
+                          <span className="inline-flex h-5 min-w-6 items-center justify-center rounded bg-slate-100 px-1 font-mono text-[10px] font-bold text-slate-700 tabular-nums shrink-0">
+                            {st.attendanceNumber || '—'}
+                          </span>
+                          <span className={`truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}>
+                            {st.studentName}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                            ({st.studentId})
+                          </span>
+                          {alreadyDone && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0">
+                              <UserCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                              Terkoreksi
+                            </span>
+                          )}
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isConfirmDelete ? (
+                            <div className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px]">
+                              <span className="font-medium text-red-800">Hapus?</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRosterStudent(st.id)}
+                                className="font-bold text-red-700 underline"
+                              >
+                                Ya
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRosterId(null)}
+                                className="text-slate-600 underline"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => startEditRosterStudent(st)}
+                                title={`Ubah ${st.studentName}`}
+                                aria-label={`Ubah ${st.studentName}`}
+                                className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900"
+                              >
+                                <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                                Ubah
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRosterId(st.id)}
+                                title={`Hapus ${st.studentName}`}
+                                aria-label={`Hapus ${st.studentName}`}
+                                className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-red-700 hover:bg-red-50 hover:border-red-300"
+                              >
+                                <Trash2 className="h-2.5 w-2.5" aria-hidden="true" />
+                                Hapus
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Student fields */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="sm:col-span-3">
@@ -776,7 +1338,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 type="text"
                 value={className}
                 onChange={(e) => setClassName(e.target.value)}
-                placeholder="Contoh: XI IPA 1"
+                placeholder="Contoh: 7A"
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
               />
             </div>
@@ -793,42 +1355,56 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
               {template.questions.map((q, idx) => {
                 const selected = activeAnswers[idx] ?? null;
-                const isCorrect = selected === q.correctOption;
+                const isBlank = selected === null || (Array.isArray(selected) && selected.length === 0);
+                const isCorrect = isSelectionCorrect(selected, q);
+                const keyOpts = getQuestionCorrectOptions(q);
+                const dispKey = formatQuestionKeyDisplay(q);
+                const isTextOnly = q.questionType === 'short_answer' || q.questionType === 'essay';
+                const rowOpts = q.optionType === 'BS' ? (['A', 'B'] as OptionLetter[]) : activeOptions;
                 return (
                   <div
                     key={q.number}
                     className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-slate-50"
                   >
-                    <span className="font-mono font-semibold text-slate-600 w-7 tabular-nums">
-                      {String(q.number).padStart(2, '0')}
+                    <span className="font-mono font-semibold text-slate-600 w-10 tabular-nums">
+                      {getQuestionDisplayLabel(q, idx)}
                     </span>
-                    <div className="flex items-center gap-1">
-                      {activeOptions.map((opt) => {
-                        const active = selected === opt;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => handleOverrideAnswer(idx, opt)}
-                            aria-label={`Soal ${q.number} pilih ${opt}`}
-                            className={`h-6 w-6 rounded font-mono text-[11px] font-semibold transition-colors ${
-                              active
-                                ? opt === q.correctOption
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-red-600 text-white'
-                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {isTextOnly ? (
+                      <span className="text-[11px] italic text-slate-500 flex-1 truncate">
+                        {q.questionType === 'essay' ? 'Uraian (koreksi manual)' : 'Isian Singkat'}
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        {rowOpts.map((opt) => {
+                          const active = isAnswerOptionSelected(selected, opt);
+                          const dispOpt = getOptionDisplayLabel(opt, q.optionType);
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => handleOverrideAnswer(idx, opt)}
+                              aria-label={`Soal ${q.displayNumber ?? q.number} pilih ${dispOpt}`}
+                              className={`h-6 w-6 rounded font-mono text-[11px] font-semibold transition-colors ${
+                                active
+                                  ? keyOpts.includes(opt)
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-red-600 text-white'
+                                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              {dispOpt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div className="flex items-center gap-2 font-mono tabular-nums">
-                      <span className="text-[11px] text-slate-500">Kunci: {q.correctOption}</span>
+                      <span className="text-[11px] text-slate-500 max-w-[110px] truncate" title={dispKey}>
+                        Kunci: {dispKey}
+                      </span>
                       <span
                         className={`w-12 text-right font-semibold ${
-                          selected === null
+                          isBlank
                             ? 'text-slate-400'
                             : selected === 'MULTIPLE'
                               ? 'text-amber-700'
@@ -837,7 +1413,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                                 : 'text-red-700'
                         }`}
                       >
-                        {selected === null
+                        {isBlank
                           ? 'Kosong'
                           : selected === 'MULTIPLE'
                             ? 'Ganda'
@@ -885,6 +1461,24 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </button>
         </form>
       </div>
+
+      <RosterImportModal
+        open={rosterModalOpen}
+        onClose={() => setRosterModalOpen(false)}
+        rosterStudents={rosterStudents}
+        defaultClass={selectedRosterClass}
+        onUpdateRosterStudents={onUpdateRosterStudents}
+        onSelectClassAfterImport={(cls) => handleSelectRosterClass(cls)}
+      />
+
+      <ScanTipsModal
+        open={scanTipsOpen}
+        onClose={() => setScanTipsOpen(false)}
+        onStartCamera={() => {
+          setMode('camera');
+          startCamera(facingMode);
+        }}
+      />
     </div>
   );
 };

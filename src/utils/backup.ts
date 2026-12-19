@@ -1,4 +1,11 @@
-import type { AppBackupData, KatrolConfig, LjkTemplate, StudentSubmission } from '../types/ljk';
+import type {
+  AppBackupData,
+  KatrolConfig,
+  LjkTemplate,
+  RosterStudent,
+  SchoolIdentity,
+  StudentSubmission,
+} from '../types/ljk';
 import { createDefaultKatrolConfig } from './scoring';
 
 export const BACKUP_SCHEMA_VERSION = 'koreksiljk-v1';
@@ -8,7 +15,9 @@ export function buildBackupPayload(
   submissions: StudentSubmission[],
   katrolByTemplate: Record<string, KatrolConfig>,
   activeTemplateId: string,
-  markedTopScorersByTemplate: Record<string, string[]> = {}
+  markedTopScorersByTemplate: Record<string, string[]> = {},
+  schoolIdentity?: SchoolIdentity,
+  rosterStudents?: RosterStudent[]
 ): AppBackupData {
   return {
     version: BACKUP_SCHEMA_VERSION,
@@ -18,6 +27,8 @@ export function buildBackupPayload(
     katrolByTemplate,
     activeTemplateId,
     markedTopScorersByTemplate,
+    schoolIdentity,
+    rosterStudents,
   };
 }
 
@@ -68,11 +79,21 @@ export function parseAndValidateBackup(rawJson: string): {
       className: String(tpl.className ?? 'Umum'),
       examDate: String(tpl.examDate ?? new Date().toISOString().slice(0, 10)),
       packageCode: String(tpl.packageCode ?? 'A'),
-      questionCount: Math.max(5, Math.min(100, Math.round(tpl.questionCount))),
+      questionCount: Math.max(1, Math.min(150, Math.round(tpl.questionCount))),
       optionCount: tpl.optionCount === 4 ? 4 : 5,
       columns: ([1, 2, 3, 4].includes(Number(tpl.columns)) ? Number(tpl.columns) : 2) as 1 | 2 | 3 | 4,
       passingScore: typeof tpl.passingScore === 'number' ? tpl.passingScore : 75,
       wrongPenalty: typeof tpl.wrongPenalty === 'number' ? tpl.wrongPenalty : 0,
+      layoutPreset: tpl.layoutPreset,
+      institutionHeader: tpl.institutionHeader,
+      examSubtitle: tpl.examSubtitle,
+      hasEssaySection: tpl.hasEssaySection,
+      sections: Array.isArray(tpl.sections) ? tpl.sections : undefined,
+      scoringConfig:
+        tpl.scoringConfig && typeof tpl.scoringConfig === 'object' ? tpl.scoringConfig : undefined,
+      kurmerMeta:
+        tpl.kurmerMeta && typeof tpl.kurmerMeta === 'object' ? tpl.kurmerMeta : undefined,
+      sourcePhotoSummary: tpl.sourcePhotoSummary,
       questions: tpl.questions,
       createdAt: String(tpl.createdAt ?? new Date().toISOString()),
       updatedAt: String(tpl.updatedAt ?? new Date().toISOString()),
@@ -100,6 +121,12 @@ export function parseAndValidateBackup(rawJson: string): {
       multipleCount: Number(sub.multipleCount ?? 0),
       rawScore: Number(sub.rawScore ?? 0),
       confidenceScore: typeof sub.confidenceScore === 'number' ? sub.confidenceScore : undefined,
+      remedialScore: typeof sub.remedialScore === 'number' ? sub.remedialScore : undefined,
+      remedialTopics: sub.remedialTopics ? String(sub.remedialTopics) : undefined,
+      remedialMethod: sub.remedialMethod ? String(sub.remedialMethod) : undefined,
+      enrichmentActivity: sub.enrichmentActivity ? String(sub.enrichmentActivity) : undefined,
+      enrichmentProduct: sub.enrichmentProduct ? String(sub.enrichmentProduct) : undefined,
+      enrichmentNotes: sub.enrichmentNotes ? String(sub.enrichmentNotes) : undefined,
       notes: sub.notes ? String(sub.notes) : undefined,
     });
   }
@@ -130,6 +157,42 @@ export function parseAndValidateBackup(rawJson: string): {
     }
   }
 
+  let parsedSchoolIdentity: SchoolIdentity | undefined;
+  if (obj.schoolIdentity && typeof obj.schoolIdentity === 'object') {
+    const rawId = obj.schoolIdentity as Partial<SchoolIdentity>;
+    if (
+      typeof rawId.schoolName === 'string' &&
+      typeof rawId.teacherName === 'string' &&
+      typeof rawId.principalName === 'string'
+    ) {
+      parsedSchoolIdentity = {
+        schoolName: rawId.schoolName,
+        teacherName: rawId.teacherName,
+        teacherNip: String(rawId.teacherNip ?? ''),
+        subject: String(rawId.subject ?? ''),
+        principalName: rawId.principalName,
+        principalNip: String(rawId.principalNip ?? ''),
+      };
+    }
+  }
+
+  let parsedRosterStudents: RosterStudent[] | undefined;
+  if (Array.isArray(obj.rosterStudents)) {
+    parsedRosterStudents = [];
+    for (const r of obj.rosterStudents) {
+      if (!r || typeof r !== 'object') continue;
+      const rs = r as Partial<RosterStudent>;
+      if (!rs.studentName || !rs.className) continue;
+      parsedRosterStudents.push({
+        id: String(rs.id ?? `ros-${Date.now()}-${parsedRosterStudents.length}`),
+        studentName: String(rs.studentName),
+        studentId: String(rs.studentId ?? '-'),
+        attendanceNumber: String(rs.attendanceNumber ?? ''),
+        className: String(rs.className),
+      });
+    }
+  }
+
   return {
     ok: true,
     data: {
@@ -140,6 +203,8 @@ export function parseAndValidateBackup(rawJson: string): {
       katrolByTemplate: katrolMap,
       activeTemplateId: activeId,
       markedTopScorersByTemplate: markedMap,
+      schoolIdentity: parsedSchoolIdentity,
+      rosterStudents: parsedRosterStudents,
     },
   };
 }

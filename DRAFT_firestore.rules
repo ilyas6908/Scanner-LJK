@@ -1,0 +1,285 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn() &&
+        request.auth.uid == userId &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidSchoolIdentity(identity) {
+      return identity is map &&
+        identity.keys().hasAll(['schoolName', 'teacherName', 'teacherNip', 'subject', 'principalName', 'principalNip']) &&
+        identity.keys().hasOnly(['schoolName', 'teacherName', 'teacherNip', 'subject', 'principalName', 'principalNip']) &&
+        identity.schoolName is string && identity.schoolName.size() <= 200 &&
+        identity.teacherName is string && identity.teacherName.size() <= 160 &&
+        identity.teacherNip is string && identity.teacherNip.size() <= 64 &&
+        identity.subject is string && identity.subject.size() <= 120 &&
+        identity.principalName is string && identity.principalName.size() <= 160 &&
+        identity.principalNip is string && identity.principalNip.size() <= 64;
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'activeTemplateId', 'schoolIdentity',
+          'totalTemplates', 'totalSubmissions', 'totalRosterStudents',
+          'createdAt', 'updatedAt', 'lastSyncedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'activeTemplateId', 'schoolIdentity',
+          'totalTemplates', 'totalSubmissions', 'totalRosterStudents',
+          'createdAt', 'updatedAt', 'lastSyncedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.activeTemplateId is string && data.activeTemplateId.size() >= 1 && data.activeTemplateId.size() <= 128 &&
+        isValidSchoolIdentity(data.schoolIdentity) &&
+        data.totalTemplates is int && data.totalTemplates >= 0 && data.totalTemplates <= 500 &&
+        data.totalSubmissions is int && data.totalSubmissions >= 0 && data.totalSubmissions <= 100000 &&
+        data.totalRosterStudents is int && data.totalRosterStudents >= 0 && data.totalRosterStudents <= 50000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.lastSyncedAt is timestamp;
+    }
+
+    function isValidTemplateDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'subject', 'className', 'examDate', 'packageCode',
+          'questionCount', 'optionCount', 'columns', 'passingScore', 'wrongPenalty',
+          'questions', 'katrolConfig', 'markedTopScorerIds', 'createdAt', 'updatedAt', 'syncedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'subject', 'className', 'examDate', 'packageCode',
+          'questionCount', 'optionCount', 'columns', 'passingScore', 'wrongPenalty',
+          'layoutPreset', 'institutionHeader', 'examSubtitle', 'hasEssaySection',
+          'sections', 'scoringConfig', 'kurmerMeta', 'sourcePhotoSummary', 'questions', 'katrolConfig',
+          'markedTopScorerIds', 'createdAt', 'updatedAt', 'syncedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 180 &&
+        data.subject is string && data.subject.size() <= 120 &&
+        data.className is string && data.className.size() <= 80 &&
+        data.examDate is string && data.examDate.size() <= 32 &&
+        data.packageCode is string && data.packageCode.size() <= 32 &&
+        data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 200 &&
+        data.optionCount is int && (data.optionCount == 4 || data.optionCount == 5) &&
+        data.columns is int && data.columns >= 1 && data.columns <= 4 &&
+        data.passingScore is number && data.passingScore >= 0 && data.passingScore <= 100 &&
+        data.wrongPenalty is number && data.wrongPenalty >= -5 && data.wrongPenalty <= 5 &&
+        (!('layoutPreset' in data) || (data.layoutPreset is string && data.layoutPreset.size() <= 40)) &&
+        (!('institutionHeader' in data) || (data.institutionHeader is string && data.institutionHeader.size() <= 200)) &&
+        (!('examSubtitle' in data) || (data.examSubtitle is string && data.examSubtitle.size() <= 200)) &&
+        (!('hasEssaySection' in data) || data.hasEssaySection is bool) &&
+        (!('sections' in data) || (data.sections is list && data.sections.size() <= 20 && (data.sections.size() == 0 || data.sections[0] is map))) &&
+        (!('scoringConfig' in data) || data.scoringConfig is map) &&
+        (!('kurmerMeta' in data) || data.kurmerMeta is map) &&
+        (!('sourcePhotoSummary' in data) || (data.sourcePhotoSummary is string && data.sourcePhotoSummary.size() <= 2000)) &&
+        data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 200 &&
+        data.questions[0] is map &&
+        data.katrolConfig is map &&
+        data.markedTopScorerIds is list && data.markedTopScorerIds.size() <= 50 &&
+        (data.markedTopScorerIds.size() == 0 || data.markedTopScorerIds[0] is string) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        data.syncedAt is timestamp;
+    }
+
+    function isValidSubmissionDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'templateId', 'studentName', 'studentId', 'className',
+          'scannedAt', 'source', 'answerItems', 'correctCount', 'wrongCount',
+          'blankCount', 'multipleCount', 'rawScore', 'syncedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'templateId', 'studentName', 'studentId', 'attendanceNumber',
+          'className', 'scannedAt', 'source', 'answerItems', 'correctCount', 'wrongCount',
+          'blankCount', 'multipleCount', 'rawScore', 'confidenceScore', 'remedialScore',
+          'remedialTopics', 'remedialMethod', 'enrichmentActivity', 'enrichmentProduct',
+          'enrichmentNotes', 'notes', 'syncedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 160 &&
+        data.studentId is string && data.studentId.size() <= 64 &&
+        (!('attendanceNumber' in data) || (data.attendanceNumber is string && data.attendanceNumber.size() <= 32)) &&
+        data.className is string && data.className.size() <= 64 &&
+        data.scannedAt is string && data.scannedAt.size() <= 64 &&
+        data.source is string && data.source in ['camera', 'upload', 'simulation', 'manual'] &&
+        data.answerItems is list && data.answerItems.size() <= 200 &&
+        (data.answerItems.size() == 0 || data.answerItems[0] is map) &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 200 &&
+        data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 200 &&
+        data.blankCount is int && data.blankCount >= 0 && data.blankCount <= 200 &&
+        data.multipleCount is int && data.multipleCount >= 0 && data.multipleCount <= 200 &&
+        data.rawScore is number && data.rawScore >= 0 && data.rawScore <= 100 &&
+        (!('confidenceScore' in data) || (data.confidenceScore is number && data.confidenceScore >= 0 && data.confidenceScore <= 100)) &&
+        (!('remedialScore' in data) || (data.remedialScore is number && data.remedialScore >= 0 && data.remedialScore <= 100)) &&
+        (!('remedialTopics' in data) || (data.remedialTopics is string && data.remedialTopics.size() <= 400)) &&
+        (!('remedialMethod' in data) || (data.remedialMethod is string && data.remedialMethod.size() <= 400)) &&
+        (!('enrichmentActivity' in data) || (data.enrichmentActivity is string && data.enrichmentActivity.size() <= 400)) &&
+        (!('enrichmentProduct' in data) || (data.enrichmentProduct is string && data.enrichmentProduct.size() <= 400)) &&
+        (!('enrichmentNotes' in data) || (data.enrichmentNotes is string && data.enrichmentNotes.size() <= 400)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.syncedAt is timestamp;
+    }
+
+    function isValidRosterChunkDoc(data, userId) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'students', 'syncedAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'students', 'syncedAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 500 &&
+        data.students is list && data.students.size() <= 250 &&
+        (data.students.size() == 0 || data.students[0] is map) &&
+        data.syncedAt is timestamp;
+    }
+
+    function isValidRemedialScheduleDoc(data, userId) {
+      return data.keys().hasAll(['ownerId', 'templateId', 'config', 'sessions', 'syncedAt']) &&
+        data.keys().hasOnly(['ownerId', 'templateId', 'config', 'sessions', 'syncedAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 128 &&
+        data.config is map &&
+        data.sessions is list && data.sessions.size() <= 100 &&
+        (data.sessions.size() == 0 || data.sessions[0] is map) &&
+        data.syncedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastSyncedAt == request.time;
+      allow update: if isVerifiedOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().lastSyncedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'activeTemplateId', 'schoolIdentity',
+          'totalTemplates', 'totalSubmissions', 'totalRosterStudents',
+          'updatedAt', 'lastSyncedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId);
+
+      match /templates/{templateId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(templateId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(templateId) &&
+          isValidTemplateDoc(incoming(), userId) &&
+          incoming().syncedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(templateId) &&
+          isValidTemplateDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().syncedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'subject', 'className', 'examDate', 'packageCode',
+            'questionCount', 'optionCount', 'columns', 'passingScore', 'wrongPenalty',
+            'layoutPreset', 'institutionHeader', 'examSubtitle', 'hasEssaySection',
+            'sections', 'scoringConfig', 'kurmerMeta', 'sourcePhotoSummary', 'questions', 'katrolConfig',
+            'markedTopScorerIds', 'createdAt', 'updatedAt', 'syncedAt'
+          ]) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(templateId);
+      }
+
+      match /submissions/{submissionId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(submissionId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(submissionId) &&
+          isValidSubmissionDoc(incoming(), userId) &&
+          incoming().syncedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(submissionId) &&
+          isValidSubmissionDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().syncedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'templateId', 'studentName', 'studentId', 'attendanceNumber',
+            'className', 'scannedAt', 'source', 'answerItems',
+            'correctCount', 'wrongCount', 'blankCount', 'multipleCount',
+            'rawScore', 'confidenceScore', 'remedialScore', 'remedialTopics',
+            'remedialMethod', 'enrichmentActivity', 'enrichmentProduct',
+            'enrichmentNotes', 'notes', 'syncedAt'
+          ]) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(submissionId);
+      }
+
+      match /rosterChunks/{chunkId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(chunkId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(chunkId) &&
+          isValidRosterChunkDoc(incoming(), userId) &&
+          incoming().syncedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(chunkId) &&
+          isValidRosterChunkDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().syncedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex', 'students', 'syncedAt'
+          ]) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(chunkId);
+      }
+
+      match /remedialSchedules/{templateId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(templateId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(templateId) &&
+          isValidRemedialScheduleDoc(incoming(), userId) &&
+          incoming().syncedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(templateId) &&
+          isValidRemedialScheduleDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().templateId == existing().templateId &&
+          incoming().syncedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'config', 'sessions', 'syncedAt'
+          ]) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(templateId);
+      }
+    }
+  }
+}

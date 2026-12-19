@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { Mail, MessageSquare, Send, CheckCircle2, Copy, X, Users, AlertCircle } from 'lucide-react';
-import type { GradedSubmission, KatrolConfig, LearningSummary, LjkTemplate } from '../types/ljk';
+import type {
+  GradedSubmission,
+  KatrolConfig,
+  LearningSummary,
+  LjkTemplate,
+  SchoolIdentity,
+} from '../types/ljk';
+import { DEFAULT_SCHOOL_IDENTITY } from '../data/seedData';
 
 interface SendReportModalProps {
   open: boolean;
@@ -9,6 +16,7 @@ interface SendReportModalProps {
   template: LjkTemplate;
   katrolConfig: KatrolConfig;
   summary: LearningSummary;
+  schoolIdentity?: SchoolIdentity;
 }
 
 export const SendReportModal: React.FC<SendReportModalProps> = ({
@@ -18,6 +26,7 @@ export const SendReportModal: React.FC<SendReportModalProps> = ({
   template,
   katrolConfig,
   summary,
+  schoolIdentity = DEFAULT_SCHOOL_IDENTITY,
 }) => {
   const [selectedStudentId, setSelectedStudentId] = useState<string>(graded[0]?.id || '');
   const [channel, setChannel] = useState<'whatsapp' | 'email'>('whatsapp');
@@ -29,7 +38,9 @@ export const SendReportModal: React.FC<SendReportModalProps> = ({
 
   const generateStudentMessage = (s: GradedSubmission) => {
     return `*LAPORAN HASIL PENILAIAN SISWA*
-Mata Pelajaran: ${template.subject}
+Sekolah: ${schoolIdentity.schoolName}
+Mata Pelajaran: ${template.subject || schoolIdentity.subject}
+Guru: ${schoolIdentity.teacherName} (NIP. ${schoolIdentity.teacherNip})
 Ujian: ${template.name}
 Kelas: ${template.className}
 Tanggal: ${template.examDate}
@@ -46,12 +57,14 @@ NIS: ${s.studentId} ${s.attendanceNumber ? `| No. Absen: ${s.attendanceNumber}` 
 ----------------------------------------
 Ketuntasan Kelas: ${summary.finalPassRate}% (${summary.finalPassCount} tuntas dari ${summary.totalStudents} siswa). Rata-rata kelas: ${summary.finalMean}.
 
-*KoreksiLJK — Ilyas Auliya Alqarany Spensago @2026*`;
+*${schoolIdentity.schoolName} — KoreksiLJK*`;
   };
 
   const generateClassBroadcastMessage = () => {
     return `*REKAPITULASI NILAI KELAS - ${template.name.toUpperCase()}*
-Mata Pelajaran: ${template.subject}
+Sekolah: ${schoolIdentity.schoolName}
+Mata Pelajaran: ${template.subject || schoolIdentity.subject}
+Guru: ${schoolIdentity.teacherName} (NIP. ${schoolIdentity.teacherNip})
 Kelas: ${template.className}
 KKM: ${template.passingScore} | Total Peserta: ${summary.totalStudents} siswa
 Rata-rata Akhir Kelas: ${summary.finalMean} (Tuntas: ${summary.finalPassRate}%)
@@ -64,7 +77,7 @@ ${graded
   )
   .join('\n')}
 
-*KoreksiLJK — Ilyas Auliya Alqarany Spensago @2026*`;
+*${schoolIdentity.schoolName} — KoreksiLJK*`;
   };
 
   const handleCopyText = (text: string, label: string) => {

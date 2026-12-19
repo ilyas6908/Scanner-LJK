@@ -9,6 +9,7 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  FolderArchive,
   HelpCircle,
   LayoutTemplate,
   Menu,
@@ -950,6 +951,17 @@ export default function App() {
                       : 'Cloud Sync'}
               </span>
             </button>
+
+            <a
+              href="/koreksi-ljk-github.zip"
+              download="koreksi-ljk-github.zip"
+              title="Unduh file ZIP proyek lengkap siap upload ke GitHub"
+              aria-label="Unduh file ZIP untuk upload ke GitHub"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 transition"
+            >
+              <FolderArchive className="h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
+              <span className="hidden md:inline">ZIP GitHub</span>
+            </a>
 
             <PWAInstallButton compact />
 
